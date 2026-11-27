@@ -233,6 +233,7 @@ class ProjectMemberServiceTest {
                 .role("Member")
                 .build();
 
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(sampleProject);
         when(projectMemberRepository.findByProjectIdAndUserId(projectId, userId)).thenReturn(Optional.of(member));
         when(projectMemberRepository.save(any(ProjectMember.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(userProfileRepository.findAvatarUrlByUserId(userId)).thenReturn(Optional.of("https://example.com/jane.png"));
@@ -246,11 +247,47 @@ class ProjectMemberServiceTest {
     }
 
     @Test
+    @DisplayName("updateRole: demoting the project owner throws ConflictException")
+    void updateRole_ownerDemotion_throwsConflictException() {
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).name("Owner").email("owner@example.com").build();
+        Project projectWithOwner = Project.builder().id(projectId).name("Project").owner(owner).build();
+        UpdateRoleRequest request = new UpdateRoleRequest("Member");
+
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(projectWithOwner);
+
+        assertThatThrownBy(() -> projectMemberService.updateRole(projectId, ownerId, request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot demote the project owner");
+    }
+
+    @Test
+    @DisplayName("updateRole: synthesized legacy owner updating to Owner returns controlled response")
+    void updateRole_synthesizedOwner_returnsControlledResponse() {
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).name("Owner").email("owner@example.com").build();
+        Project projectWithOwner = Project.builder().id(projectId).name("Project").owner(owner).build();
+        UpdateRoleRequest request = new UpdateRoleRequest("Owner");
+
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(projectWithOwner);
+        when(projectMemberRepository.findByProjectIdAndUserId(projectId, ownerId)).thenReturn(Optional.empty());
+        when(userProfileRepository.findAvatarUrlByUserId(ownerId)).thenReturn(Optional.of("https://example.com/avatar.png"));
+
+        ProjectMemberResponse response = projectMemberService.updateRole(projectId, ownerId, request);
+
+        assertThat(response.role()).isEqualTo("Owner");
+        assertThat(response.userId()).isEqualTo(ownerId);
+        assertThat(response.avatarUrl()).isEqualTo("https://example.com/avatar.png");
+        verify(projectMemberRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("updateRole: throws NotFoundException when membership does not exist")
     void updateRole_notFound() {
         UUID userId = UUID.randomUUID();
         UpdateRoleRequest request = new UpdateRoleRequest("Owner");
 
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(sampleProject);
         when(projectMemberRepository.findByProjectIdAndUserId(projectId, userId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> projectMemberService.updateRole(projectId, userId, request))
@@ -269,6 +306,7 @@ class ProjectMemberServiceTest {
                 .role("Member")
                 .build();
 
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(sampleProject);
         when(projectMemberRepository.findByProjectIdAndUserId(projectId, userId)).thenReturn(Optional.of(member));
 
         projectMemberService.removeMember(projectId, userId);
@@ -278,10 +316,26 @@ class ProjectMemberServiceTest {
     }
 
     @Test
+    @DisplayName("removeMember: removing the project owner throws ConflictException")
+    void removeMember_owner_throwsConflictException() {
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).name("Owner").email("owner@example.com").build();
+        Project projectWithOwner = Project.builder().id(projectId).name("Project").owner(owner).build();
+
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(projectWithOwner);
+
+        assertThatThrownBy(() -> projectMemberService.removeMember(projectId, ownerId))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot remove the project owner");
+        verify(projectMemberRepository, never()).delete(any());
+    }
+
+    @Test
     @DisplayName("removeMember: throws NotFoundException when membership does not exist")
     void removeMember_notFound() {
         UUID userId = UUID.randomUUID();
 
+        when(projectService.getProjectEntityOrThrow(projectId)).thenReturn(sampleProject);
         when(projectMemberRepository.findByProjectIdAndUserId(projectId, userId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> projectMemberService.removeMember(projectId, userId))

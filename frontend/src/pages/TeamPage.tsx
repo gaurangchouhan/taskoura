@@ -150,7 +150,7 @@ export const TeamPage: React.FC = () => {
 
               return (
                 <MemberRow
-                  key={member.id}
+                  key={member.id ?? `owner-${member.userId}`}
                   member={member}
                   isCurrent={isCurrent}
                   canManage={isOwner}

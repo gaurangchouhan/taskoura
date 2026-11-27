@@ -211,6 +211,44 @@ public class ProjectMemberService {
     }
 
     public ProjectMemberResponse updateRole(UUID projectId, UUID userId, UpdateRoleRequest request) {
+        Project project = projectService.getProjectEntityOrThrow(projectId);
+        UUID ownerId = project.getOwner() != null ? project.getOwner().getId() : null;
+
+        if (ownerId != null && ownerId.equals(userId)) {
+            if (request.role() != null && !request.role().equalsIgnoreCase("Owner")) {
+                throw new ConflictException("Cannot demote the project owner");
+            }
+            // If already Owner, check if physical record exists or if synthesized
+            Optional<ProjectMember> existing = projectMemberRepository.findByProjectIdAndUserId(projectId, userId);
+            if (existing.isPresent()) {
+                ProjectMember member = existing.get();
+                member.setRole("Owner");
+                ProjectMember saved = projectMemberRepository.save(member);
+                projectMemberRepository.flush();
+                String avatarUrl = getAvatarUrl(userId);
+                return new ProjectMemberResponse(
+                        saved.getId(),
+                        member.getUser().getId(),
+                        member.getUser().getName(),
+                        member.getUser().getEmail(),
+                        saved.getRole(),
+                        avatarUrl
+                );
+            } else {
+                // Legacy synthesized owner: safe controlled response with role Owner
+                User owner = project.getOwner();
+                String avatarUrl = getAvatarUrl(owner.getId());
+                return new ProjectMemberResponse(
+                        null,
+                        owner.getId(),
+                        owner.getName(),
+                        owner.getEmail(),
+                        "Owner",
+                        avatarUrl
+                );
+            }
+        }
+
         ProjectMember member = projectMemberRepository.findByProjectIdAndUserId(projectId, userId)
                 .orElseThrow(() -> new NotFoundException("Membership not found"));
 
@@ -230,6 +268,13 @@ public class ProjectMemberService {
     }
 
     public void removeMember(UUID projectId, UUID userId) {
+        Project project = projectService.getProjectEntityOrThrow(projectId);
+        UUID ownerId = project.getOwner() != null ? project.getOwner().getId() : null;
+
+        if (ownerId != null && ownerId.equals(userId)) {
+            throw new ConflictException("Cannot remove the project owner");
+        }
+
         ProjectMember member = projectMemberRepository.findByProjectIdAndUserId(projectId, userId)
                 .orElseThrow(() -> new NotFoundException("Membership not found"));
         projectMemberRepository.delete(member);
