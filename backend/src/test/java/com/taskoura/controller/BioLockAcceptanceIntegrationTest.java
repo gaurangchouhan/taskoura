@@ -800,4 +800,176 @@ public class BioLockAcceptanceIntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is("BIOLOCK_ACCESS_REQUIRED")));
     }
+
+    // =========================================================================
+    // SCENARIO 9: Disabling Project BioLock Protection & Persistence Verification
+    // =========================================================================
+    @Test
+    @DisplayName("Scenario 9a: Owner can disable BioLock, persisted setting becomes false, requests revoked, credential deletable")
+    void disableProjectBioLock_singleProject_persistsDisabled_revokesRequests_andAllowsCredentialDeletion() throws Exception {
+        BiolockDevice dev = biolockDeviceRepository.save(BiolockDevice.builder()
+                .ownerUserId(leaderA.getId())
+                .name("Alice Scanner")
+                .status(DeviceStatus.ACTIVE)
+                .keyVersion(1)
+                .lastSeenAt(clock.instant())
+                .build());
+
+        BiometricCredential cred = biometricCredentialRepository.save(BiometricCredential.builder()
+                .userId(leaderA.getId())
+                .deviceId(dev.getId())
+                .sensorSlotId(2)
+                .status(CredentialStatus.ACTIVE)
+                .enrolledAt(clock.instant())
+                .build());
+
+        Project project = projectRepository.save(Project.builder().name("Project ABC").owner(leaderA).build());
+        projectBiometricSettingRepository.save(ProjectBiometricSetting.builder()
+                .projectId(project.getId())
+                .credentialId(cred.getId())
+                .enabled(true)
+                .build());
+
+        Task task = taskRepository.save(Task.builder().project(project).title("Secure Task").status("TODO").build());
+        Attachment att1 = attachmentRepository.save(Attachment.builder().task(task).uploadedBy(leaderA).fileName("doc1.pdf").fileType("application/pdf").fileUrl("url1").restricted(true).build());
+        Attachment att2 = attachmentRepository.save(Attachment.builder().task(task).uploadedBy(leaderA).fileName("doc2.pdf").fileType("application/pdf").fileUrl("url2").restricted(true).build());
+
+        DocumentAccessRequest pendingReq = documentAccessRequestRepository.save(DocumentAccessRequest.builder()
+                .attachmentId(att1.getId())
+                .taskId(task.getId())
+                .projectId(project.getId())
+                .requesterId(memberUser.getId())
+                .leaderId(leaderA.getId())
+                .credentialId(cred.getId())
+                .status(AccessRequestStatus.PENDING)
+                .requestedAt(clock.instant())
+                .expiresAt(clock.instant().plusSeconds(120))
+                .build());
+
+        DocumentAccessRequest approvedReq = documentAccessRequestRepository.save(DocumentAccessRequest.builder()
+                .attachmentId(att2.getId())
+                .taskId(task.getId())
+                .projectId(project.getId())
+                .requesterId(memberUser.getId())
+                .leaderId(leaderA.getId())
+                .credentialId(cred.getId())
+                .status(AccessRequestStatus.APPROVED)
+                .requestedAt(clock.instant())
+                .expiresAt(clock.instant().plusSeconds(120))
+                .accessExpiresAt(clock.instant().plusSeconds(900))
+                .build());
+
+        assertThat(projectBiometricSettingRepository.countActiveProjectsUsingCredential(cred.getId())).isEqualTo(1L);
+
+        // 1. Owner disables BioLock on Project ABC
+        mockMvc.perform(put("/api/projects/" + project.getId() + "/biolock")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + leaderAToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled", is(false)));
+
+        // 2. Persisted ProjectBiometricSetting is enabled=false in the database
+        ProjectBiometricSetting settingAfter = projectBiometricSettingRepository.findByProjectId(project.getId()).orElseThrow();
+        assertThat(settingAfter.isEnabled()).isFalse();
+
+        // 3. Open PENDING and APPROVED access requests are revoked
+        assertThat(documentAccessRequestRepository.findById(pendingReq.getId()).orElseThrow().getStatus())
+                .isEqualTo(AccessRequestStatus.REVOKED);
+        assertThat(documentAccessRequestRepository.findById(approvedReq.getId()).orElseThrow().getStatus())
+                .isEqualTo(AccessRequestStatus.REVOKED);
+
+        // 4. countActiveProjectsUsingCredential is now 0
+        assertThat(projectBiometricSettingRepository.countActiveProjectsUsingCredential(cred.getId())).isEqualTo(0L);
+
+        // 5. Credential can subsequently be deleted without CREDENTIAL_IN_USE conflict
+        mockMvc.perform(delete("/api/biolock/credential")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + leaderAToken))
+                .andExpect(status().isNoContent());
+
+        BiometricCredential credAfter = biometricCredentialRepository.findById(cred.getId()).orElseThrow();
+        assertThat(credAfter.getStatus()).isEqualTo(CredentialStatus.PENDING_DELETE);
+    }
+
+    @Test
+    @DisplayName("Scenario 9b: Disabling protection on one project preserves protection on other projects using the same credential")
+    void disableProjectBioLock_multipleProjects_disablingOnePreservesOther() throws Exception {
+        BiolockDevice dev = biolockDeviceRepository.save(BiolockDevice.builder()
+                .ownerUserId(leaderA.getId())
+                .name("Alice Scanner")
+                .status(DeviceStatus.ACTIVE)
+                .keyVersion(1)
+                .lastSeenAt(clock.instant())
+                .build());
+
+        BiometricCredential cred = biometricCredentialRepository.save(BiometricCredential.builder()
+                .userId(leaderA.getId())
+                .deviceId(dev.getId())
+                .sensorSlotId(2)
+                .status(CredentialStatus.ACTIVE)
+                .enrolledAt(clock.instant())
+                .build());
+
+        Project p1 = projectRepository.save(Project.builder().name("Project 1").owner(leaderA).build());
+        Project p2 = projectRepository.save(Project.builder().name("Project 2").owner(leaderA).build());
+
+        projectBiometricSettingRepository.save(ProjectBiometricSetting.builder().projectId(p1.getId()).credentialId(cred.getId()).enabled(true).build());
+        projectBiometricSettingRepository.save(ProjectBiometricSetting.builder().projectId(p2.getId()).credentialId(cred.getId()).enabled(true).build());
+
+        assertThat(projectBiometricSettingRepository.countActiveProjectsUsingCredential(cred.getId())).isEqualTo(2L);
+
+        // Disable BioLock only on Project 1
+        mockMvc.perform(put("/api/projects/" + p1.getId() + "/biolock")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + leaderAToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled", is(false)));
+
+        // Persisted state checks
+        assertThat(projectBiometricSettingRepository.findByProjectId(p1.getId()).orElseThrow().isEnabled()).isFalse();
+        assertThat(projectBiometricSettingRepository.findByProjectId(p2.getId()).orElseThrow().isEnabled()).isTrue();
+
+        // 1 active project remains using the credential
+        assertThat(projectBiometricSettingRepository.countActiveProjectsUsingCredential(cred.getId())).isEqualTo(1L);
+
+        // Deleting credential must fail because Project 2 still uses it
+        mockMvc.perform(delete("/api/biolock/credential")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + leaderAToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is("CREDENTIAL_IN_USE")));
+    }
+
+    @Test
+    @DisplayName("Scenario 9c: Non-owner cannot disable BioLock on another user's project")
+    void disableProjectBioLock_nonOwner_rejectedWithForbidden() throws Exception {
+        BiolockDevice dev = biolockDeviceRepository.save(BiolockDevice.builder()
+                .ownerUserId(leaderA.getId())
+                .name("Alice Scanner")
+                .status(DeviceStatus.ACTIVE)
+                .keyVersion(1)
+                .lastSeenAt(clock.instant())
+                .build());
+
+        BiometricCredential cred = biometricCredentialRepository.save(BiometricCredential.builder()
+                .userId(leaderA.getId())
+                .deviceId(dev.getId())
+                .sensorSlotId(2)
+                .status(CredentialStatus.ACTIVE)
+                .enrolledAt(clock.instant())
+                .build());
+
+        Project p1 = projectRepository.save(Project.builder().name("Project 1").owner(leaderA).build());
+        projectBiometricSettingRepository.save(ProjectBiometricSetting.builder().projectId(p1.getId()).credentialId(cred.getId()).enabled(true).build());
+
+        // LeaderB attempts to disable BioLock on LeaderA's project -> 403 Forbidden
+        mockMvc.perform(put("/api/projects/" + p1.getId() + "/biolock")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + leaderBToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":false}"))
+                .andExpect(status().isForbidden());
+
+        // Setting remains enabled
+        assertThat(projectBiometricSettingRepository.findByProjectId(p1.getId()).orElseThrow().isEnabled()).isTrue();
+    }
 }
