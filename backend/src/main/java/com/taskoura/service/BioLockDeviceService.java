@@ -400,7 +400,7 @@ public class BioLockDeviceService {
                 ProjectBiometricSetting setting = settingOpt.get();
                 credentialId = setting.getCredentialId();
                 setting.setEnabled(false);
-                projectBiometricSettingRepository.save(setting);
+                projectBiometricSettingRepository.saveAndFlush(setting);
 
                 documentAccessRequestRepository.revokeOpenRequestsForProject(projectId);
                 checkAndMarkCredentialUnusedIfDangling(credentialId, now);
