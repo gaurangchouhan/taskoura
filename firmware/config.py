@@ -28,7 +28,7 @@ MAX_ERROR_BACKOFF_SEC = 30   # Maximum exponential backoff on network errors
 LEASE_SAFETY_MARGIN_SEC = 5  # Stop processing if lease has < 5s remaining
 
 # NTP Time Synchronization
-NTP_HOST = "pool.ntp.org"
+NTP_HOST = "time.google.com"
 NTP_SYNC_INTERVAL_HOURS = 4  # Periodic re-synchronization
 
 # Failure Recovery & Watchdog
