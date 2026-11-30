@@ -41,6 +41,7 @@ class FakeR307SUART:
         self.enrolled_slots = {}  # slot -> dummy template
         self.simulated_finger_state = None  # None, "CORRECT", "WRONG", "UNKNOWN"
         self.expected_slot = 1
+        self.release_once = False
 
     def write(self, data):
         self.tx_buffer.extend(data)
@@ -88,13 +89,19 @@ class FakeR307SUART:
 
         # CMD_GEN_IMG (0x01)
         elif cmd == fingerprint.CMD_GEN_IMG:
-            if self.simulated_finger_state is not None:
+            if self.release_once:
+                self.release_once = False
+                self._send_ack(fingerprint.CONFIRM_NO_FINGER)
+            elif self.simulated_finger_state is not None:
                 self._send_ack(fingerprint.CONFIRM_OK)
             else:
                 self._send_ack(fingerprint.CONFIRM_NO_FINGER)
 
         # CMD_IMG_2_TZ (0x02)
         elif cmd == fingerprint.CMD_IMG_2_TZ:
+            if params == b"\x01":
+                # Model the user removing their finger after the first capture.
+                self.release_once = True
             self._send_ack(fingerprint.CONFIRM_OK)
 
         # CMD_REG_MODEL (0x05)
