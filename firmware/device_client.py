@@ -382,7 +382,7 @@ class BioLockClient:
             print("[BioLock] Network error polling next job: %s" % e)
             return None, 0
 
-    def submit_job_result(self, job_id, outcome, slot, challenge, reason=None):
+    def submit_job_result(self, job_id, outcome, slot, challenge):
         """
         Calculates proof and submits POST /api/device/biolock/jobs/{jobId}/result.
         """
@@ -398,9 +398,6 @@ class BioLockClient:
         }
         if slot is not None:
             payload["slot"] = slot
-        if reason:
-            # The backend BioLockJobResultRequest already accepts this field.
-            payload["reason"] = str(reason)[:500]
 
         body_str = json.dumps(payload)
         headers = sign_request("POST", path, body_str, self.device_id, self.device_key)
@@ -446,11 +443,9 @@ class BioLockClient:
         outcome = "FAILED"
         result_slot = None
 
-        result_reason = None
         if job_type == "ENROLL":
             # ENROLL job
             outcome, result_slot = enroll.enroll(target_slot=slot, timeout_sec=45)
-            result_reason = getattr(enroll, "last_reason", None)
 
         elif job_type == "VERIFY_ACCESS":
             # VERIFY_ACCESS job
@@ -460,7 +455,6 @@ class BioLockClient:
             # DELETE_TEMPLATE job
             target = slot if slot is not None else expected_slot
             outcome, result_slot = enroll.delete_slot(target)
-            result_reason = getattr(enroll, "last_reason", None)
 
         else:
             print("[BioLock] Unknown job type: %s" % job_type)
@@ -473,12 +467,7 @@ class BioLockClient:
 
         # Submit signed result with HMAC proof
         try:
-            # Keep the original 4-argument call for jobs without a diagnostic reason;
-            # enrollment failures send the optional reason field supported by the backend.
-            if result_reason:
-                self.submit_job_result(job_id, outcome, result_slot, challenge, result_reason)
-            else:
-                self.submit_job_result(job_id, outcome, result_slot, challenge)
+            self.submit_job_result(job_id, outcome, result_slot, challenge)
         except Exception as e:
             print("[BioLock] Connection dropped during result submission (%s). Letting lease expire." % e)
 
