@@ -7,7 +7,7 @@ Target Hardware: ESP32-S2 with GROW / Synochip R307 / R307S Optical Fingerprint 
 # 1. HARDWARE PIN CONFIGURATION (ESP32-S2)
 # ==============================================================================
 # Hardware UART mapping for R307S sensor
-UART_ID = 1
+UART_ID = 2
 TX_PIN = 17       # ESP32-S2 GPIO 17 -> Sensor RX (Green wire)
 RX_PIN = 16       # ESP32-S2 GPIO 16 -> Sensor TX (White wire)
 BAUD_RATE = 57600 # Default R307/R307S baud rate
